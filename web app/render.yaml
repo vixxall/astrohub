@@ -8,3 +8,7 @@ services:
     envVars:
       - key: PORT
         value: 3001
+      - key: NASA_API_KEY
+        value: DEMO_KEY
+      - key: ASTROHUB_TOKEN_SECRET
+        value: astrohub-dev-secret-change-in-production
