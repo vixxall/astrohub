@@ -132,6 +132,14 @@ body {
   max-width: 320px;
 }
 
+.hero-search-wrapper {
+  max-width: 640px;
+}
+
+.hero-search-shell {
+  width: 100%;
+}
+
 .search-icon {
   color: var(--text-muted);
   font-size: 0.95rem;
@@ -327,11 +335,16 @@ body {
 }
 
 .nasa-image {
+  display: block;
   width: 100%;
   height: 100%;
   min-height: 320px;
   object-fit: cover;
   object-position: center;
+}
+
+@media (max-width: 991.98px) {
+  .nasa-image { min-height: 260px; }
 }
 
 .space-card:hover .planet-img {
@@ -814,4 +827,346 @@ body {
   background: var(--border-soft);
   border: none;
   margin: 1rem 0;
+}
+
+/* ==========================================================================
+   19. NASA Image/Video of the Day Improvements
+   ========================================================================== */
+
+/* Responsive Video Container */
+.nasa-video-container {
+  position: relative;
+  width: 100%;
+  padding-bottom: 56.25%; /* 16:9 Aspect Ratio */
+  height: 0;
+  overflow: hidden;
+  border-radius: 12px;
+}
+.nasa-video-container iframe {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  border: 0;
+}
+
+/* Media wrapper that holds either the image or the video container */
+.nasa-media-wrapper {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  min-height: 380px;
+  background: rgba(0, 0, 0, 0.2);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+
+@media (max-width: 991.98px) {
+  .nasa-media-wrapper {
+    min-height: 280px;
+  }
+}
+
+/* Object fit utility classes for toggling sizing */
+.nasa-image.fit-contain {
+  object-fit: contain;
+  background: rgba(5, 6, 15, 0.85);
+}
+.nasa-image.fit-cover {
+  object-fit: cover;
+}
+
+/* Glassmorphism updates for the NASA card */
+.nasa-card-glass {
+  background: rgba(18, 23, 52, 0.45) !important;
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  border: 1px solid rgba(120, 150, 255, 0.2) !important;
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.3);
+}
+
+.nasa-card-glass:hover {
+  border-color: rgba(53, 227, 255, 0.4) !important;
+  box-shadow: 0 25px 60px rgba(53, 227, 255, 0.15) !important;
+}
+
+/* Floating overlay controls on the media */
+.nasa-media-overlay {
+  position: absolute;
+  top: 15px;
+  right: 15px;
+  z-index: 10;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.nasa-media-bottom-overlay {
+  position: absolute;
+  bottom: 15px;
+  right: 15px;
+  z-index: 10;
+  display: flex;
+  gap: 10px;
+}
+
+/* Floating action buttons */
+.nasa-action-btn {
+  background: rgba(8, 11, 29, 0.85);
+  border: 1px solid var(--border-soft);
+  color: var(--text-light);
+  width: 42px;
+  height: 42px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: all 0.25s ease;
+  font-size: 1.1rem;
+  box-shadow: 0 4px 10px rgba(0, 0, 0, 0.3);
+}
+
+.nasa-action-btn:hover {
+  background: var(--cyan);
+  color: var(--space-black);
+  border-color: var(--cyan);
+  transform: scale(1.1);
+  box-shadow: 0 0 15px rgba(53, 227, 255, 0.5);
+}
+
+.nasa-action-btn.active {
+  background: #ff5c8a;
+  color: #fff;
+  border-color: #ff5c8a;
+}
+
+.nasa-action-btn.active:hover {
+  background: #ff3370;
+  border-color: #ff3370;
+  box-shadow: 0 0 15px rgba(255, 92, 138, 0.5);
+}
+
+/* Text expander styles */
+.desc-collapsed {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.read-more-btn {
+  background: none;
+  border: none;
+  color: var(--cyan);
+  font-weight: 600;
+  font-size: 0.9rem;
+  padding: 0;
+  cursor: pointer;
+  transition: color 0.2s ease;
+  margin-top: -10px;
+  margin-bottom: 15px;
+  display: inline-block;
+}
+
+.read-more-btn:hover {
+  color: var(--blue);
+  text-decoration: underline;
+}
+
+/* Styled Date Explorer */
+.nasa-explorer-panel {
+  background: rgba(255, 255, 255, 0.04);
+  border-radius: 12px;
+  padding: 12px 18px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.nasa-date-input {
+  background: rgba(8, 11, 29, 0.8) !important;
+  color: var(--text-light) !important;
+  border: 1px solid var(--border-soft) !important;
+  border-radius: 30px !important;
+  padding: 0.4rem 1rem !important;
+  font-size: 0.9rem;
+  transition: border-color 0.25s ease;
+}
+
+.nasa-date-input:focus {
+  border-color: var(--cyan) !important;
+  box-shadow: 0 0 10px rgba(53, 227, 255, 0.2) !important;
+  outline: none;
+}
+
+/* Skeleton Loading Animation */
+.shimmer-bg {
+  background: linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0.05) 25%,
+    rgba(255, 255, 255, 0.12) 37%,
+    rgba(255, 255, 255, 0.05) 63%
+  );
+  background-size: 400% 100%;
+  animation: skeleton-shimmer 1.4s ease infinite;
+}
+
+@keyframes skeleton-shimmer {
+  0% { background-position: 100% 50%; }
+  100% { background-position: 0% 50%; }
+}
+
+.skeleton-media {
+  width: 100%;
+  height: 100%;
+  min-height: 380px;
+  border-radius: 20px 0 0 20px;
+}
+
+@media (max-width: 991.98px) {
+  .skeleton-media {
+    border-radius: 20px 20px 0 0;
+    min-height: 260px;
+  }
+}
+
+.skeleton-chip {
+  width: 100px;
+  height: 24px;
+  border-radius: 12px;
+  margin-bottom: 1rem;
+}
+
+.skeleton-title {
+  width: 80%;
+  height: 32px;
+  border-radius: 6px;
+  margin-bottom: 1rem;
+}
+
+.skeleton-date {
+  width: 40%;
+  height: 18px;
+  border-radius: 4px;
+  margin-bottom: 1.5rem;
+}
+
+.skeleton-text {
+  width: 100%;
+  height: 14px;
+  border-radius: 4px;
+  margin-bottom: 0.5rem;
+}
+
+.skeleton-button {
+  width: 150px;
+  height: 40px;
+  border-radius: 20px;
+  margin-top: 1rem;
+}
+
+/* Profile Page & Dropdown Avatar */
+.profile-avatar-sm {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, var(--cyan), var(--blue));
+  color: #fff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.75rem;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+.profile-avatar-lg {
+  width: 80px;
+  height: 80px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, var(--blue), var(--purple));
+  color: #fff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 2rem;
+  font-weight: 700;
+  box-shadow: 0 10px 25px rgba(79, 139, 255, 0.3);
+}
+
+/* Profile Dropdown Menu */
+.space-dropdown-menu {
+  background: rgba(9, 14, 35, 0.98);
+  border: 1px solid rgba(120, 150, 255, 0.15);
+  border-radius: 14px;
+  padding: 0.5rem 0;
+  min-width: 240px;
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.45);
+  backdrop-filter: blur(12px);
+}
+
+.space-dropdown-menu .dropdown-header {
+  color: var(--text-light);
+  padding: 0.75rem 1rem;
+  font-size: 0.85rem;
+}
+
+.space-dropdown-menu .dropdown-item {
+  color: var(--text-muted);
+  padding: 0.55rem 1rem;
+  font-size: 0.88rem;
+  transition: all 0.2s ease;
+  border-radius: 0;
+}
+
+.space-dropdown-menu .dropdown-item:hover {
+  background: rgba(79, 139, 255, 0.1);
+  color: var(--text-light);
+}
+
+.space-dropdown-menu .dropdown-divider {
+  border-top: 1px solid rgba(120, 150, 255, 0.12);
+  margin: 0.25rem 0;
+}
+
+/* Profile table styles */
+.profile-table td {
+  padding: 0.6rem 0.75rem;
+  vertical-align: middle;
+}
+
+/* Admin panel */
+.admin-stat-card {
+  min-height: 132px;
+}
+
+.admin-table-card {
+  overflow: hidden;
+}
+
+.admin-table {
+  --bs-table-bg: transparent;
+  --bs-table-striped-bg: rgba(255, 255, 255, 0.03);
+  --bs-table-hover-bg: rgba(53, 227, 255, 0.08);
+  color: var(--text-light);
+  min-width: 720px;
+}
+
+.admin-table th {
+  color: var(--cyan);
+  font-size: 0.78rem;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  border-color: var(--border-soft);
+}
+
+.admin-table td {
+  border-color: rgba(255, 255, 255, 0.07);
+  color: var(--text-light);
+}
+
+.admin-table .badge {
+  font-weight: 600;
 }

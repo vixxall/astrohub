@@ -33,7 +33,15 @@
     <div class="container hero-content">
       <div class="row">
         <div class="col-lg-8">
+            <div class="hero-search-wrapper mb-3">
+            <div class="search-shell hero-search-shell mx-auto mx-lg-0">
+              <i class="fa-solid fa-magnifying-glass search-icon"></i>
+              <input type="text" id="globalSearchInput" class="search-input" placeholder="Search planets, missions, stars..." aria-label="Search Astro Hub" />
+              <div id="globalSearchResults" class="search-results" role="listbox"></div>
+            </div>
+          </div>
           <span class="chip mb-3">🌌 Educational Astronomy Platform</span>
+        
           <h1 class="mb-3">Explore the <span class="gradient-text">Wonders</span> of the Universe</h1>
           <p class="fs-5 text-muted-space mb-4" style="max-width:600px">
             Journey through the planets, discover legendary space missions, browse stunning
@@ -63,8 +71,9 @@
         <a href="planets.html" class="text-decoration-none text-reset">
           <div class="space-card text-center p-4">
             <div class="icon-circle mx-auto"><i class="fa-solid fa-globe"></i></div>
-            <h5 class="fw-bold">🪐 Planet Explorer</h5>
-            <p class="text-muted-space small mb-0">Discover all 8 planets with detailed facts and figures.</p>
+            <h5 class="fw-bold">🪐 Solar System Explorer</h5>
+            <p class="text-muted-space small mb-0">Discover all 8 planets of our solar system with detailed facts and
+              figures.</p>
           </div>
         </a>
       </div>
@@ -91,7 +100,7 @@
           <div class="space-card text-center p-4">
             <div class="icon-circle mx-auto"><i class="fa-solid fa-brain"></i></div>
             <h5 class="fw-bold">🧠 Astronomy Quiz</h5>
-            <p class="text-muted-space small mb-0">Test your space knowledge with 20 questions.</p>
+            <p class="text-muted-space small mb-0">Test your space knowledge with 10 questions.</p>
           </div>
         </a>
       </div>
@@ -111,12 +120,14 @@
               <div class="card-body">
                 <span class="chip mb-2"><i class="fa-solid fa-rocket me-1"></i>Latest Featured Mission</span>
                 <h3 class="fw-bold mt-2">Aditya-L1</h3>
-                <p class="text-muted-space small mb-3">India's first solar observatory studies the Sun from the Sun-Earth L1 point.</p>
+                <p class="text-muted-space small mb-3">India's first solar observatory studies the Sun from the
+                  Sun-Earth L1 point.</p>
                 <div class="planet-meta mb-3">
                   <div class="mb-1"><i class="fa-solid fa-building"></i> ISRO</div>
                   <div><i class="fa-solid fa-calendar"></i> Launched September 2, 2023</div>
                 </div>
-                <a href="missions.html" class="btn btn-space btn-sm">Explore Mission <i class="fa-solid fa-arrow-right ms-1"></i></a>
+                <a href="missions.html" class="btn btn-space btn-sm">Explore Mission <i
+                    class="fa-solid fa-arrow-right ms-1"></i></a>
               </div>
             </div>
           </div>
@@ -138,7 +149,8 @@
                   <div class="mb-1"><i class="fa-solid fa-sun"></i> 149.6 million km from the Sun</div>
                   <div><i class="fa-solid fa-moon"></i> 1 natural moon</div>
                 </div>
-                <a href="planet-detail.html?id=earth" class="btn btn-space btn-sm">Explore Earth <i class="fa-solid fa-arrow-right ms-1"></i></a>
+                <a href="planet-detail.html?id=earth" class="btn btn-space btn-sm">Explore Earth <i
+                    class="fa-solid fa-arrow-right ms-1"></i></a>
               </div>
             </div>
           </div>
@@ -151,26 +163,104 @@
   <section class="container py-5">
     <div class="text-center">
       <h2 class="section-title">NASA Image of the <span class="gradient-text">Day</span></h2>
-      <p class="section-subtitle">A fresh window into the universe from NASA's Astronomy Picture of the Day.</p>
+      <p class="section-subtitle">A daily view of the universe from NASA's Astronomy Picture of the Day.</p>
     </div>
-    <div class="space-card overflow-hidden reveal">
-      <div class="row g-0">
+
+    <!-- Date Explorer Panel -->
+    <div class="row justify-content-center mb-4 reveal">
+      <div class="col-md-8 col-lg-6">
+        <div class="d-flex align-items-center justify-content-center flex-wrap gap-2 nasa-explorer-panel">
+          <label for="nasaDatePicker" class="text-muted-space small fw-bold mb-0 me-2">Explore Date:</label>
+          <input type="date" id="nasaDatePicker" class="form-control d-inline-block w-auto nasa-date-input" />
+          <button id="nasaTodayBtn" class="btn btn-outline-space btn-sm" title="View Today's Image">
+            <i class="fa-solid fa-calendar-day me-1"></i>Today
+          </button>
+          <button id="nasaRandomBtn" class="btn btn-outline-space btn-sm" title="Explore Random Date">
+            <i class="fa-solid fa-shuffle me-1"></i>Random
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <article class="space-card nasa-card-glass overflow-hidden reveal" aria-labelledby="nasaTitle">
+      <!-- Skeleton Loading State -->
+      <div id="nasaSkeleton" class="row g-0">
         <div class="col-lg-6">
-          <img id="nasaImage" src="images/nebula.png" alt="NASA Image of the Day" class="nasa-image" />
+          <div class="skeleton-media shimmer-bg"></div>
+        </div>
+        <div class="col-lg-6">
+          <div class="p-4 p-lg-5 d-flex flex-column h-100 justify-content-center">
+            <div class="skeleton-chip shimmer-bg"></div>
+            <div class="skeleton-title shimmer-bg"></div>
+            <div class="skeleton-date shimmer-bg"></div>
+            <div class="skeleton-text shimmer-bg"></div>
+            <div class="skeleton-text shimmer-bg"></div>
+            <div class="skeleton-text shimmer-bg"></div>
+            <div class="skeleton-button shimmer-bg"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Real Content State -->
+      <div id="nasaContent" class="row g-0 d-none">
+        <div class="col-lg-6">
+          <div class="nasa-media-wrapper" id="nasaMediaWrapper">
+            <!-- Image media placeholder -->
+            <img id="nasaImage" class="nasa-image fit-cover" src="images/nebula.png"
+              alt="Astronomy image of a nebula" />
+
+            <!-- Video media placeholder (initially empty) -->
+            <div id="nasaVideoWrapper" class="nasa-video-container d-none w-100 p-2">
+              <iframe id="nasaVideo" src=""
+                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                allowfullscreen></iframe>
+            </div>
+
+            <!-- Overlays -->
+            <div class="nasa-media-overlay">
+              <button id="nasaFavBtn" class="nasa-action-btn" aria-label="Add to favorites" title="Add to Favorites">
+                <i class="fa-solid fa-heart"></i>
+              </button>
+            </div>
+            <div class="nasa-media-bottom-overlay">
+              <button id="nasaAspectBtn" class="nasa-action-btn" title="Toggle Aspect Fit/Fill"
+                aria-label="Toggle Image Aspect Ratio">
+                <i class="fa-solid fa-expand"></i>
+              </button>
+              <button id="nasaHdBtn" class="nasa-action-btn" title="View High-Definition Image"
+                aria-label="View HD Resolution">
+                <i class="fa-solid fa-wand-magic-sparkles"></i>
+              </button>
+            </div>
+          </div>
         </div>
         <div class="col-lg-6">
           <div class="p-4 p-lg-5 d-flex flex-column h-100 justify-content-center">
             <span class="chip mb-3"><i class="fa-solid fa-satellite-dish me-1"></i>NASA APOD</span>
-            <h3 class="fw-bold mb-3" id="nasaTitle">Loading today's cosmic image...</h3>
-            <div class="text-muted-space small mb-3" id="nasaDate"><i class="fa-solid fa-calendar me-2"></i>Loading date...</div>
-            <p class="text-muted-space mb-4" id="nasaDescription">Fetching the latest astronomy image from NASA...</p>
-            <a id="nasaLink" href="gallery.html" class="btn btn-space align-self-start" target="_blank" rel="noopener noreferrer">
-              View Full Image <i class="fa-solid fa-arrow-right ms-2"></i>
-            </a>
+            <h3 class="fw-bold mb-3" id="nasaTitle">Loading today's image...</h3>
+            <p class="text-muted-space small mb-3" id="nasaDate"><i class="fa-solid fa-calendar me-2"></i>Loading
+              date...</p>
+
+            <div class="position-relative">
+              <p class="text-muted-space desc-collapsed mb-3" id="nasaDescription">Fetching today's astronomy picture
+                from NASA.</p>
+              <button id="nasaReadMoreBtn" class="read-more-btn" style="display: none;">Read More</button>
+            </div>
+
+            <div class="d-flex align-items-center gap-2">
+              <a id="nasaLink" href="gallery.html" class="btn btn-space align-self-start" target="_blank"
+                rel="noopener noreferrer">
+                View Full Image <i class="fa-solid fa-arrow-right ms-2"></i>
+              </a>
+              <a id="nasaDownloadBtn" href="#" class="btn btn-outline-space align-self-start" target="_blank" download
+                title="Download Image/View Raw URL">
+                <i class="fa-solid fa-download"></i>
+              </a>
+            </div>
           </div>
         </div>
       </div>
-    </div>
+    </article>
   </section>
 
   <!-- ============ DAILY SPACE FACT ============ -->

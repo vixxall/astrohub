@@ -1,9 +1,51 @@
 /* ==========================================================================
    Astro Hub - Main JavaScript
-   Handles: shared navbar/footer, favorites (localStorage), page rendering,
-   planet detail, gallery filtering + popup, and the interactive quiz.
-   Beginner-friendly and commented throughout.
+   Handles: shared navbar/footer, favorites (API/localStorage), page rendering,
+   planet detail, gallery filtering + popup, quiz, and auth.
    ========================================================================== */
+
+/* --------------------------------------------------------------------------
+   0. API CLIENT HELPERS
+   All backend calls go through these helpers.
+   The API base URL is the same origin since Express serves both.
+   -------------------------------------------------------------------------- */
+const API_BASE = ''; // same origin — Express serves both frontend and API
+
+/** Get the stored JWT token */
+function getToken() {
+  return localStorage.getItem('astrohub_token');
+}
+
+/** Returns true if the user is currently logged in */
+function isLoggedIn() {
+  return !!getToken();
+}
+
+/** Get the stored user object */
+function getCurrentUser() {
+  try {
+    return JSON.parse(localStorage.getItem('astrohub_user')) || null;
+  } catch (_) {
+    return null;
+  }
+}
+
+/** Build Authorization headers for protected requests */
+function authHeaders() {
+  return { 'Content-Type': 'application/json', Authorization: 'Bearer ' + getToken() };
+}
+
+/** Store token + user after login/register */
+function setSession(token, user) {
+  localStorage.setItem('astrohub_token', token);
+  localStorage.setItem('astrohub_user', JSON.stringify(user));
+}
+
+/** Clear session on logout */
+function clearSession() {
+  localStorage.removeItem('astrohub_token');
+  localStorage.removeItem('astrohub_user');
+}
 
 /* --------------------------------------------------------------------------
    1. SHARED NAVBAR + FOOTER
@@ -35,6 +77,44 @@ function buildNavbar(activePage) {
     })
     .join("");
 
+  // Show user name + logout if logged in, otherwise login/signup buttons
+  const user = getCurrentUser();
+  const adminLink = user?.isAdmin
+    ? `<li class="nav-item">
+        <a class="nav-link ${activePage === "admin.html" ? "active" : ""}" href="admin.html">
+          <i class="fa-solid fa-user-shield me-1"></i>Admin
+        </a>
+      </li>`
+    : "";
+  const profileLink = user
+    ? `<li class="nav-item">
+        <a class="nav-link ${activePage === "profile.html" ? "active" : ""}" href="profile.html">
+          <i class="fa-solid fa-user-astronaut me-1"></i>Profile
+        </a>
+      </li>`
+    : "";
+  const authSection = user
+    ? `<li class="nav-item ms-lg-2">
+        <span class="btn btn-outline-space btn-sm" style="cursor:default">
+          <i class="fa-solid fa-user me-1"></i>${user.firstName}
+        </span>
+      </li>
+      <li class="nav-item ms-lg-1">
+        <button id="navLogoutBtn" class="btn btn-space btn-sm">
+          <i class="fa-solid fa-right-from-bracket me-1"></i>Logout
+        </button>
+      </li>`
+    : `<li class="nav-item ms-lg-2 login-nav-item">
+        <a class="btn btn-space btn-sm" href="login.html">
+          <i class=""></i>Login
+        </a>
+      </li>
+      <li class="nav-item ms-lg-2 signup-nav-item">
+        <a class="btn btn-outline-space btn-sm" href="signup.html">
+          <i class=""></i>SignUp
+        </a>
+      </li>`;
+
   return `
   <nav class="navbar navbar-expand-lg navbar-dark sticky-top">
     <div class="container">
@@ -48,18 +128,9 @@ function buildNavbar(activePage) {
       <div class="collapse navbar-collapse" id="navMenu">
         <ul class="navbar-nav ms-auto align-items-lg-center">
           ${items}
-          <li class="nav-item search-nav-item">
-            <div class="search-shell">
-              <i class="fa-solid fa-magnifying-glass search-icon"></i>
-              <input type="text" id="globalSearchInput" class="search-input" placeholder="Search planets, missions, stars..." aria-label="Search Astro Hub" />
-              <div id="globalSearchResults" class="search-results" role="listbox"></div>
-            </div>
-          </li>
-          <li class="nav-item ms-lg-2 login-nav-item">
-            <a class="btn btn-space btn-sm" href="login.html">
-              <i class="fa-solid fa-right-to-bracket me-1"></i>Login
-            </a>
-          </li>
+          ${adminLink}
+          ${profileLink}
+          ${authSection}
         </ul>
       </div>
     </div>
@@ -249,17 +320,32 @@ function initLayout() {
   const footEl = document.getElementById("footer");
   if (navEl) navEl.innerHTML = buildNavbar(active);
   if (footEl) footEl.innerHTML = buildFooter();
+
+  // Wire up logout button (rendered inside navbar when logged in)
+  const logoutBtn = document.getElementById('navLogoutBtn');
+  if (logoutBtn) {
+    logoutBtn.addEventListener('click', () => {
+      clearSession();
+      window.location.href = 'index.html';
+    });
+  }
+
   initGlobalSearch();
 }
 
 /* --------------------------------------------------------------------------
-   2. FAVORITES SYSTEM (localStorage)
-   Favorites are stored as an object: { "planet:mars": {...}, ... }
-   This lets us favorite planets, missions and gallery images.
+   2. FAVORITES SYSTEM
+   When logged in  → stored in MongoDB via /api/favorites
+   When logged out → stored in localStorage (fallback)
+   Format in both cases: { "planet:mars": { type, name, image, subtitle, link } }
    -------------------------------------------------------------------------- */
 const FAV_KEY = "astrohub_favorites";
 
+// Local cache so we don't hit the API on every isFavorite() check
+let _favCache = null;
+
 function getFavorites() {
+  if (_favCache !== null) return _favCache;
   try {
     return JSON.parse(localStorage.getItem(FAV_KEY)) || {};
   } catch (e) {
@@ -268,6 +354,7 @@ function getFavorites() {
 }
 
 function saveFavorites(favs) {
+  _favCache = favs;
   localStorage.setItem(FAV_KEY, JSON.stringify(favs));
 }
 
@@ -275,20 +362,58 @@ function isFavorite(key) {
   return Object.prototype.hasOwnProperty.call(getFavorites(), key);
 }
 
-/* Toggle a favorite on/off. `item` holds the data we want to show later. */
+/**
+ * Load favorites from the server (when logged in) and merge into local cache.
+ * Called once on page load.
+ */
+async function syncFavoritesFromServer() {
+  if (!isLoggedIn()) return;
+  try {
+    const res = await fetch(API_BASE + '/api/favorites', { headers: authHeaders() });
+    if (res.ok) {
+      const serverFavs = await res.json();
+      _favCache = serverFavs;
+      localStorage.setItem(FAV_KEY, JSON.stringify(serverFavs));
+      updateFavCount();
+    }
+  } catch (_) {
+    // Network error — fall back to localStorage silently
+  }
+}
+
+/** Toggle a favorite on/off. Persists to server when logged in. */
 function toggleFavorite(key, item) {
   const favs = getFavorites();
-  if (favs[key]) {
-    delete favs[key];
-  } else {
+  const adding = !favs[key];
+
+  if (adding) {
     favs[key] = item;
+  } else {
+    delete favs[key];
   }
   saveFavorites(favs);
   updateFavCount();
-  return !!favs[key]; // returns true if now favorited
+
+  // Sync to backend asynchronously (non-blocking)
+  if (isLoggedIn()) {
+    if (adding) {
+      fetch(API_BASE + '/api/favorites', {
+        method: 'POST',
+        headers: authHeaders(),
+        body: JSON.stringify({ key, ...item }),
+      }).catch(() => {});
+    } else {
+      fetch(API_BASE + '/api/favorites/' + encodeURIComponent(key), {
+        method: 'DELETE',
+        headers: authHeaders(),
+      }).catch(() => {});
+    }
+  }
+
+  return adding;
 }
 
-/* Show total favorites count wherever an element #favCount exists */
+/* Show total favorites count wherever an element [data-fav-count] exists */
 function updateFavCount() {
   const count = Object.keys(getFavorites()).length;
   document.querySelectorAll("[data-fav-count]").forEach((el) => {
@@ -315,16 +440,26 @@ function makeFavButton(key, item) {
    3. HOME PAGE - Daily Space Fact
    -------------------------------------------------------------------------- */
 const SPACE_FACTS = [
-  "Jupiter's Great Red Spot is a storm larger than Earth and has been raging for centuries.",
-  "The Sun contains 99.86% of the total mass in our Solar System.",
-  "Light from the Sun takes about 8 minutes and 20 seconds to reach Earth.",
-  "A single teaspoon of neutron star material would weigh about a billion tonnes.",
-  "Venus rotates backward: on Venus, the Sun rises in the west and sets in the east.",
-  "There are more stars in the observable universe than there are grains of sand on all the beaches on Earth.",
-  "Saturn's rings are made of billions of ice and rock particles, some as large as houses.",
-  "The footprints left by Apollo astronauts on the Moon can last for millions of years because there is no wind to erase them.",
-  "The Milky Way and Andromeda galaxies are moving toward each other and will collide in about 4 billion years.",
-  "Mars has the tallest volcano in the Solar System: Olympus Mons is nearly three times taller than Mount Everest.",
+  "Jupiter's Great Red Spot is a storm larger than Earth that has been raging for over 350 years.",
+  "The Sun contains 99.86% of the total mass in our Solar System, with a core temperature of 15 million degrees Celsius.",
+  "Light from the Sun takes about 8 minutes and 20 seconds to reach Earth, traveling at 299,792 km/s.",
+  "A single teaspoon of neutron star material would weigh about 6 billion tonnes on Earth.",
+  "Venus rotates backward: on Venus, the Sun rises in the west and sets in the east, opposite to Earth.",
+  "There are more stars in the observable universe (over 2 trillion galaxies) than grains of sand on all Earth's beaches.",
+  "Saturn's rings are made of billions of ice and rock particles, some as large as houses, extending up to 282,000 km from the planet.",
+  "The footprints left by Apollo astronauts on the Moon can last for millions of years because there's no atmosphere or wind to erode them.",
+  "The Milky Way and Andromeda galaxies are moving toward each other at 110 km/s and will collide in about 4.5 billion years.",
+  "Mars has the tallest volcano in the Solar System: Olympus Mons stands 21.9 km high, nearly 2.5 times taller than Mount Everest.",
+  "A day on Venus (243 Earth days) is longer than a year on Venus (225 Earth days).",
+  "The International Space Station orbits Earth at 28,000 km/h, completing an orbit every 90 minutes.",
+  "Neptune has the strongest winds in the Solar System, reaching speeds of 2,100 km/h.",
+  "The Moon is slowly moving away from Earth at a rate of 3.8 cm per year.",
+  "Pluto is smaller than the United States - it's only 2,376 km in diameter.",
+  "A year on Mercury is just 88 Earth days, making it the shortest orbital period in our Solar System.",
+  "The Sun's mass is 333,000 times greater than Earth's mass.",
+  "Uranus rotates on its side with an axial tilt of 97.77 degrees, making it appear to roll around the Sun.",
+  "The Hubble Space Telescope has sent back over 1.5 million observations and helped determine the age of the universe: 13.8 billion years.",
+  "If you could fly a plane to Pluto, it would take over 800 years to get there."
 ];
 
 function renderDailyFact() {
@@ -335,59 +470,295 @@ function renderDailyFact() {
   el.textContent = SPACE_FACTS[index];
 }
 
-
 async function renderNasaImageOfTheDay() {
   const imageEl = document.getElementById("nasaImage");
   const titleEl = document.getElementById("nasaTitle");
   const dateEl = document.getElementById("nasaDate");
   const descriptionEl = document.getElementById("nasaDescription");
   const linkEl = document.getElementById("nasaLink");
+  const downloadEl = document.getElementById("nasaDownloadBtn");
+  
+  // New elements
+  const skeletonEl = document.getElementById("nasaSkeleton");
+  const contentEl = document.getElementById("nasaContent");
+  const videoWrapperEl = document.getElementById("nasaVideoWrapper");
+  const videoEl = document.getElementById("nasaVideo");
+  const favBtn = document.getElementById("nasaFavBtn");
+  const aspectBtn = document.getElementById("nasaAspectBtn");
+  const hdBtn = document.getElementById("nasaHdBtn");
+  const datePickerEl = document.getElementById("nasaDatePicker");
+  const todayBtn = document.getElementById("nasaTodayBtn");
+  const randomBtn = document.getElementById("nasaRandomBtn");
+  const readMoreBtn = document.getElementById("nasaReadMoreBtn");
 
   if (!imageEl || !titleEl || !dateEl || !descriptionEl || !linkEl) return;
 
-  const fallbackImage = "images/nebula.png";
-  const fallbackTitle = "Cosmic Nebula";
-  const fallbackDescription = "A striking look at a colorful nebula from Astro Hub's gallery.";
-  const fallbackLink = "gallery.html";
+  // Track state
+  let currentApodData = null;
+  let isHdActive = false;
+  let isExpanded = false;
 
-  const applyFallback = () => {
-    if (imageEl.getAttribute("data-fallback-applied") === "true") return;
-    imageEl.setAttribute("data-fallback-applied", "true");
-    imageEl.src = fallbackImage;
-    imageEl.alt = "Astronomy image placeholder";
-    titleEl.textContent = fallbackTitle;
-    dateEl.innerHTML = '<i class="fa-solid fa-calendar me-2"></i>Unavailable';
-    descriptionEl.textContent = fallbackDescription;
-    linkEl.href = fallbackLink;
-    linkEl.innerHTML = 'Explore Gallery <i class="fa-solid fa-arrow-right ms-2"></i>';
+  // Initialize date bounds in local timezone
+  const localToday = new Date();
+  const year = localToday.getFullYear();
+  const month = String(localToday.getMonth() + 1).padStart(2, "0");
+  const day = String(localToday.getDate()).padStart(2, "0");
+  const todayStr = `${year}-${month}-${day}`;
+
+  if (datePickerEl) {
+    datePickerEl.max = todayStr;
+    datePickerEl.min = "1995-06-16";
+  }
+
+  const showFallback = () => {
+    if (skeletonEl) skeletonEl.classList.add("d-none");
+    if (contentEl) contentEl.classList.remove("d-none");
+    if (videoWrapperEl) videoWrapperEl.classList.add("d-none");
+    imageEl.classList.remove("d-none");
+    
+    imageEl.src = "images/nebula.png";
+    imageEl.alt = "A colourful nebula in space";
+    titleEl.textContent = "Cosmic Nebula";
+    dateEl.innerHTML = '<i class="fa-solid fa-calendar me-2"></i>Image unavailable';
+    descriptionEl.textContent = "Explore more breathtaking images from our space gallery.";
+    linkEl.href = "gallery.html";
+    if (downloadEl) {
+      downloadEl.href = "gallery.html";
+      downloadEl.setAttribute("title", "Gallery");
+    }
+    if (favBtn) favBtn.classList.remove("active");
+    if (hdBtn) hdBtn.classList.add("d-none");
+    if (aspectBtn) aspectBtn.classList.add("d-none");
+    if (readMoreBtn) readMoreBtn.style.display = "none";
   };
 
-  imageEl.addEventListener("error", applyFallback, { once: true });
+  imageEl.addEventListener("error", showFallback, { once: true });
 
-  try {
-    const response = await fetch("https://api.nasa.gov/planetary/apod?api_key=DEMO_KEY");
-    if (!response.ok) throw new Error("Unable to fetch NASA image");
-
-    const data = await response.json();
-    if (data.media_type !== "image") {
-      throw new Error("The NASA response was not an image");
+  async function fetchApod(dateString = null) {
+    // Show loading skeleton, hide content
+    if (skeletonEl) skeletonEl.classList.remove("d-none");
+    if (contentEl) contentEl.classList.add("d-none");
+    if (readMoreBtn) readMoreBtn.style.display = "none";
+    
+    isHdActive = false;
+    isExpanded = false;
+    if (hdBtn) hdBtn.classList.remove("active");
+    
+    // Use the server-side NASA proxy (avoids CORS issues and adds caching)
+    let url = API_BASE + '/api/nasa/apod';
+    if (dateString) {
+      url += `?date=${dateString}`;
     }
 
-    imageEl.src = data.url || fallbackImage;
-    imageEl.alt = data.title || "NASA Image of the Day";
-    titleEl.textContent = data.title || fallbackTitle;
-    dateEl.innerHTML = `<i class="fa-solid fa-calendar me-2"></i>${data.date || "Unknown date"}`;
+    try {
+      const response = await fetch(url);
+      if (!response.ok) throw new Error("NASA APOD request failed");
 
-    const explanation = data.explanation || fallbackDescription;
-    const shortDescription = explanation.length > 220 ? `${explanation.slice(0, 217)}...` : explanation;
-    descriptionEl.textContent = shortDescription;
+      const data = await response.json();
+      currentApodData = data;
 
-    linkEl.href = data.hdurl || data.url || fallbackLink;
-    linkEl.innerHTML = `View Full Image <i class="fa-solid fa-arrow-right ms-2"></i>`;
-  } catch (error) {
-    applyFallback();
+      // Toggle Skeleton / Content
+      if (skeletonEl) skeletonEl.classList.add("d-none");
+      if (contentEl) contentEl.classList.remove("d-none");
+
+      // Handle video or image rendering
+      if (data.media_type === "video") {
+        if (videoWrapperEl && videoEl) {
+          videoWrapperEl.classList.remove("d-none");
+          videoEl.src = data.url;
+        }
+        imageEl.classList.add("d-none");
+        if (hdBtn) hdBtn.classList.add("d-none");
+        if (aspectBtn) aspectBtn.classList.add("d-none");
+        
+        linkEl.href = data.url;
+        linkEl.innerHTML = `View Video <i class="fa-solid fa-up-right-from-square ms-2"></i>`;
+        
+        if (downloadEl) {
+          downloadEl.href = data.url;
+          downloadEl.setAttribute("title", "Open Video Link");
+          downloadEl.innerHTML = `<i class="fa-solid fa-up-right-from-square"></i>`;
+        }
+      } else {
+        // Image
+        if (videoWrapperEl) videoWrapperEl.classList.add("d-none");
+        if (videoEl) videoEl.src = "";
+        imageEl.classList.remove("d-none");
+        if (hdBtn) hdBtn.classList.remove("d-none");
+        if (aspectBtn) aspectBtn.classList.remove("d-none");
+
+        imageEl.src = data.url;
+        imageEl.alt = data.title || "NASA Astronomy Picture of the Day";
+        
+        linkEl.href = data.hdurl || data.url;
+        linkEl.innerHTML = `View Full Image <i class="fa-solid fa-arrow-right ms-2"></i>`;
+        
+        if (downloadEl) {
+          downloadEl.href = data.hdurl || data.url;
+          downloadEl.setAttribute("title", "Download HD Image");
+          downloadEl.innerHTML = `<i class="fa-solid fa-download"></i>`;
+        }
+      }
+
+      // Metadata
+      titleEl.textContent = data.title || "NASA Astronomy Picture of the Day";
+      dateEl.innerHTML = `<i class="fa-solid fa-calendar me-2"></i>`;
+      dateEl.append(document.createTextNode(data.date || "Date unavailable"));
+
+      // Description text truncation with inline expander
+      const explanation = data.explanation || "NASA's Astronomy Picture of the Day.";
+      if (explanation.length > 240) {
+        descriptionEl.textContent = `${explanation.slice(0, 237)}...`;
+        descriptionEl.classList.add("desc-collapsed");
+        if (readMoreBtn) {
+          readMoreBtn.style.display = "inline-block";
+          readMoreBtn.textContent = "Read More";
+        }
+      } else {
+        descriptionEl.textContent = explanation;
+        descriptionEl.classList.remove("desc-collapsed");
+        if (readMoreBtn) readMoreBtn.style.display = "none";
+      }
+
+      // Update Date Picker value to current APOD date
+      if (datePickerEl && data.date) {
+        datePickerEl.value = data.date;
+      }
+
+      // Update Favorite Button active status
+      if (favBtn) {
+        const favKey = "apod:" + data.date;
+        favBtn.classList.toggle("active", isFavorite(favKey));
+      }
+
+    } catch (error) {
+      console.error(error);
+      showFallback();
+    }
+  }
+
+  // Setup Event Listeners once
+  if (!window.nasaApodInitialized) {
+    // 1. Date picker change
+    if (datePickerEl) {
+      datePickerEl.addEventListener("change", (e) => {
+        if (e.target.value) {
+          fetchApod(e.target.value);
+        }
+      });
+    }
+
+    // 2. Today button click
+    if (todayBtn) {
+      todayBtn.addEventListener("click", () => {
+        if (datePickerEl) datePickerEl.value = todayStr;
+        fetchApod();
+      });
+    }
+
+    // 3. Random date explorer button
+    if (randomBtn) {
+      randomBtn.addEventListener("click", () => {
+        // Generate random date between 1995-06-16 and today
+        const startDate = new Date(1995, 5, 16); // June 16, 1995 (0-indexed month)
+        const endDate = new Date();
+        const randomTime = startDate.getTime() + Math.random() * (endDate.getTime() - startDate.getTime());
+        const randomDate = new Date(randomTime);
+        
+        const rYear = randomDate.getFullYear();
+        const rMonth = String(randomDate.getMonth() + 1).padStart(2, "0");
+        const rDay = String(randomDate.getDate()).padStart(2, "0");
+        const randomStr = `${rYear}-${rMonth}-${rDay}`;
+        
+        if (datePickerEl) datePickerEl.value = randomStr;
+        fetchApod(randomStr);
+      });
+    }
+
+    // 4. Aspect fit/cover toggle
+    if (aspectBtn) {
+      aspectBtn.addEventListener("click", () => {
+        if (imageEl.classList.contains("fit-cover")) {
+          imageEl.classList.replace("fit-cover", "fit-contain");
+          aspectBtn.setAttribute("title", "Toggle Aspect Fill");
+          aspectBtn.innerHTML = `<i class="fa-solid fa-compress"></i>`;
+        } else {
+          imageEl.classList.replace("fit-contain", "fit-cover");
+          aspectBtn.setAttribute("title", "Toggle Aspect Fit");
+          aspectBtn.innerHTML = `<i class="fa-solid fa-expand"></i>`;
+        }
+      });
+    }
+
+    // 5. HD resolution toggle
+    if (hdBtn) {
+      hdBtn.addEventListener("click", () => {
+        if (!currentApodData) return;
+        isHdActive = !isHdActive;
+        hdBtn.classList.toggle("active", isHdActive);
+        if (isHdActive) {
+          imageEl.src = currentApodData.hdurl || currentApodData.url;
+          hdBtn.setAttribute("title", "View Standard Image");
+        } else {
+          imageEl.src = currentApodData.url;
+          hdBtn.setAttribute("title", "View High-Definition Image");
+        }
+      });
+    }
+
+    // 6. Favorites toggler click
+    if (favBtn) {
+      favBtn.addEventListener("click", (e) => {
+        e.preventDefault();
+        if (!currentApodData) return;
+        
+        const favKey = "apod:" + currentApodData.date;
+        const favItem = {
+          type: "apod",
+          id: currentApodData.date,
+          name: currentApodData.title || "NASA APOD",
+          image: currentApodData.media_type === "video" ? (currentApodData.thumbnail_url || "images/nebula.png") : currentApodData.url,
+          subtitle: "NASA APOD - " + currentApodData.date,
+          link: "index.html?apodDate=" + currentApodData.date
+        };
+
+        const nowFav = toggleFavorite(favKey, favItem);
+        favBtn.classList.toggle("active", nowFav);
+      });
+    }
+
+    // 7. Read more toggle expansion
+    if (readMoreBtn) {
+      readMoreBtn.addEventListener("click", () => {
+        if (!currentApodData) return;
+        isExpanded = !isExpanded;
+        if (isExpanded) {
+          descriptionEl.textContent = currentApodData.explanation;
+          descriptionEl.classList.remove("desc-collapsed");
+          readMoreBtn.textContent = "Read Less";
+        } else {
+          descriptionEl.textContent = `${currentApodData.explanation.slice(0, 237)}...`;
+          descriptionEl.classList.add("desc-collapsed");
+          readMoreBtn.textContent = "Read More";
+        }
+      });
+    }
+
+    window.nasaApodInitialized = true;
+  }
+
+  // Parse direct APOD link parameter if present
+  const params = new URLSearchParams(window.location.search);
+  const apodDate = params.get("apodDate");
+  if (apodDate) {
+    if (datePickerEl) datePickerEl.value = apodDate;
+    fetchApod(apodDate);
+  } else {
+    if (datePickerEl) datePickerEl.value = todayStr;
+    fetchApod();
   }
 }
+
 
 /* --------------------------------------------------------------------------
    4. PLANETS PAGE - render planet cards
@@ -1549,33 +1920,68 @@ function initQuiz() {
 
   reviewFilter.addEventListener("change", renderDebriefList);
 
-  // Submit Leaderboard score
-  submitScoreBtn.addEventListener("click", () => {
+  // Submit Leaderboard score — POST to /api/leaderboard, fall back to localStorage
+  submitScoreBtn.addEventListener("click", async () => {
     let callsign = leaderboardNameInput.value.trim().toUpperCase();
-    if (!callsign) {
-      callsign = "PILOT-AH";
-    }
+    if (!callsign) callsign = "PILOT-AH";
 
-    const newRecord = {
-      name: callsign,
+    const payload = {
+      callsign,
       score: challengerScore,
       topic: selectedCategory === "all" ? "All" : selectedCategory,
-      date: new Date().toISOString().split("T")[0]
     };
 
-    // Save record
-    const list = getLeaderboard();
-    list.push(newRecord);
-    
-    // Sort high-to-low and slice top 5
-    list.sort((a, b) => b.score - a.score);
-    const top5 = list.slice(0, 5);
-    
-    saveLeaderboard(top5);
-    renderLeaderboardTable();
+    submitScoreBtn.disabled = true;
+    submitScoreBtn.textContent = 'Submitting...';
 
-    // Hide submission form
-    leaderboardEntryForm.classList.add("d-none");
+    try {
+      const headers = isLoggedIn()
+        ? authHeaders()
+        : { 'Content-Type': 'application/json' };
+
+      const res = await fetch(API_BASE + '/api/leaderboard', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(payload),
+      });
+
+      if (res.ok) {
+        const { leaderboard } = await res.json();
+        // Update local leaderboard display with global scores
+        leaderboardBody.innerHTML = '';
+        leaderboardEmpty.classList.add('d-none');
+        leaderboard.forEach((item, index) => {
+          const tr = document.createElement('tr');
+          tr.innerHTML = `
+            <td><strong>${index + 1}</strong></td>
+            <td>${item.callsign}</td>
+            <td><span class="chip">${item.topic}</span></td>
+            <td class="text-end text-warning"><strong>${item.score}</strong></td>
+          `;
+          leaderboardBody.appendChild(tr);
+        });
+      } else {
+        // Fallback to localStorage if API is unavailable
+        const newRecord = { name: callsign, score: challengerScore, topic: payload.topic, date: new Date().toISOString().split('T')[0] };
+        const list = getLeaderboard();
+        list.push(newRecord);
+        list.sort((a, b) => b.score - a.score);
+        saveLeaderboard(list.slice(0, 5));
+        renderLeaderboardTable();
+      }
+    } catch (_) {
+      // Offline fallback
+      const newRecord = { name: callsign, score: challengerScore, topic: payload.topic, date: new Date().toISOString().split('T')[0] };
+      const list = getLeaderboard();
+      list.push(newRecord);
+      list.sort((a, b) => b.score - a.score);
+      saveLeaderboard(list.slice(0, 5));
+      renderLeaderboardTable();
+    } finally {
+      submitScoreBtn.disabled = false;
+      submitScoreBtn.textContent = 'Submit Score';
+      leaderboardEntryForm.classList.add('d-none');
+    }
   });
 
   // Action listeners
@@ -1614,20 +2020,386 @@ function showResults(answers) {
 }
 
 /* --------------------------------------------------------------------------
-   10. LOGIN PAGE (UI only)
+   10. AUTH — Login + Sign Up (connected to real backend API)
    -------------------------------------------------------------------------- */
-function initLogin() {
-  const form = document.getElementById("loginForm");
-  if (!form) return;
-  form.addEventListener("submit", function (e) {
-    e.preventDefault();
-    const msg = document.getElementById("loginMsg");
-    msg.classList.remove("d-none");
-  });
+function showAuthMsg(el, text, isError = false) {
+  if (!el) return;
+  el.style.background = isError ? 'rgba(255,92,92,.15)' : 'rgba(46,213,115,.15)';
+  el.style.color = isError ? '#ff5c5c' : '#2ed573';
+  el.innerHTML = `<i class="fa-solid fa-${isError ? 'circle-xmark' : 'circle-check'} me-1"></i>${text}`;
+  el.classList.remove('d-none');
 }
 
+function setSubmitLoading(btn, loading, label) {
+  btn.disabled = loading;
+  btn.innerHTML = loading
+    ? `<span class="spinner-border spinner-border-sm me-2" role="status"></span>Loading...`
+    : label;
+}
+
+function initLogin() {
+  /* ── Login form on login.html ── */
+  const loginForm = document.getElementById('loginForm');
+  const loginMsg  = document.getElementById('loginMsg');
+
+  if (loginForm) {
+    loginForm.addEventListener('submit', async function (e) {
+      e.preventDefault();
+      const email    = document.getElementById('email').value.trim();
+      const password = document.getElementById('password').value;
+      const btn = loginForm.querySelector('[type=submit]');
+
+      setSubmitLoading(btn, true);
+      try {
+        const res = await fetch(API_BASE + '/api/auth/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email, password }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Login failed.');
+
+        setSession(data.token, data.user);
+        showAuthMsg(loginMsg, `Welcome back, ${data.user.firstName}! Redirecting...`);
+        setTimeout(() => { window.location.href = 'index.html'; }, 1200);
+      } catch (err) {
+        showAuthMsg(loginMsg, err.message, true);
+        setSubmitLoading(btn, false, '<i class="fa-solid fa-right-to-bracket me-1"></i>Login');
+      }
+    });
+  }
+
+  /* ── Signup form on signup.html ── */
+  const signupPageForm = document.getElementById('signupFormPage');
+  const signupPageMsg  = document.getElementById('signupPageMsg');
+
+  if (signupPageForm) {
+    signupPageForm.addEventListener('submit', async function (e) {
+      e.preventDefault();
+      const firstName = document.getElementById('firstNamePage').value.trim();
+      const lastName  = document.getElementById('lastNamePage').value.trim();
+      const email     = document.getElementById('emailPage').value.trim();
+      const password  = document.getElementById('passwordPage').value;
+      const confirm   = document.getElementById('confirmPasswordPage').value;
+      const btn = signupPageForm.querySelector('[type=submit]');
+
+      if (password !== confirm) {
+        showAuthMsg(signupPageMsg, 'Passwords do not match.', true);
+        return;
+      }
+      if (password.length < 6) {
+        showAuthMsg(signupPageMsg, 'Password must be at least 6 characters.', true);
+        return;
+      }
+
+      setSubmitLoading(btn, true);
+      try {
+        const res = await fetch(API_BASE + '/api/auth/register', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ firstName, lastName, email, password }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Registration failed.');
+
+        setSession(data.token, data.user);
+        showAuthMsg(signupPageMsg, `Account created! Welcome, ${data.user.firstName}! Redirecting...`);
+        setTimeout(() => { window.location.href = 'index.html'; }, 1400);
+      } catch (err) {
+        showAuthMsg(signupPageMsg, err.message, true);
+        setSubmitLoading(btn, false, '<i class="fa-solid fa-user-plus me-1"></i>Sign Up');
+      }
+    });
+  }
+
+  /* ── Legacy inline signupForm on login.html (kept for compatibility) ── */
+  const signupForm = document.getElementById('signupForm');
+  const signupMsg  = document.getElementById('signupMsg');
+  if (signupForm) {
+    signupForm.addEventListener('submit', async function (e) {
+      e.preventDefault();
+      const firstName = document.getElementById('fullName').value.trim();
+      const email     = document.getElementById('signupEmail').value.trim();
+      const password  = document.getElementById('signupPassword').value;
+      const confirm   = document.getElementById('confirmPassword').value;
+      const btn = signupForm.querySelector('[type=submit]');
+
+      if (password !== confirm) { showAuthMsg(signupMsg, 'Passwords do not match.', true); return; }
+      setSubmitLoading(btn, true);
+      try {
+        const res = await fetch(API_BASE + '/api/auth/register', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ firstName, lastName: '', email, password }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Registration failed.');
+        setSession(data.token, data.user);
+        showAuthMsg(signupMsg, `Account created! Welcome, ${data.user.firstName}!`);
+        setTimeout(() => { window.location.href = 'index.html'; }, 1400);
+      } catch (err) {
+        showAuthMsg(signupMsg, err.message, true);
+        setSubmitLoading(btn, false, '<i class="fa-solid fa-user-plus me-1"></i>Sign Up');
+      }
+    });
+  }
+}
+
+
 /* --------------------------------------------------------------------------
-   11. SCROLL REVEAL ANIMATION
+   11. ADMIN PANEL
+   Shows site stats and user activity for admin users only.
+   -------------------------------------------------------------------------- */
+function formatDateTime(value) {
+  if (!value) return "-";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "-";
+  return date.toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
+}
+
+function renderAdminRows(tbody, rows, emptyHtml) {
+  if (!tbody) return;
+  if (!rows.length) {
+    tbody.innerHTML = emptyHtml;
+    return;
+  }
+  tbody.innerHTML = rows.join("");
+}
+
+function renderProfile() {
+  const container = document.getElementById("profileContainer");
+  if (!container) return;
+
+  if (!isLoggedIn()) {
+    container.innerHTML = `
+      <div class="text-center py-5">
+        <div class="space-card p-5 max-width-500 mx-auto">
+          <i class="fa-solid fa-lock text-info mb-3" style="font-size: 3rem;"></i>
+          <h3 class="fw-bold mb-3">Authentication Required</h3>
+          <p class="text-muted-space mb-4">Please log in to view your profile.</p>
+          <a href="login.html" class="btn btn-space">
+            <i class="fa-solid fa-right-to-bracket me-2"></i>Login
+          </a>
+        </div>
+      </div>
+    `;
+    return;
+  }
+
+  const user = getCurrentUser();
+  if (!user) {
+    container.innerHTML = `
+      <div class="text-center py-5">
+        <div class="space-card p-5 max-width-500 mx-auto">
+          <p class="text-muted-space">Unable to load profile. Please try logging in again.</p>
+        </div>
+      </div>
+    `;
+    return;
+  }
+
+  fetch(API_BASE + '/api/admin/me', { headers: authHeaders() })
+    .then(res => res.ok ? res.json() : { isAdmin: false })
+    .then(data => {
+      const isAdmin = data.isAdmin || false;
+      const memberSince = user.createdAt ? new Date(user.createdAt).toLocaleDateString('en-US', {
+        year: 'numeric', month: 'long', day: 'numeric'
+      }) : 'N/A';
+
+      container.innerHTML = `
+        <div class="row g-4">
+          <div class="col-lg-4">
+            <div class="space-card p-4 text-center h-100">
+              <div class="icon-circle mx-auto mb-3" style="width: 80px; height: 80px; font-size: 2.5rem;">
+                <i class="fa-solid fa-user-astronaut"></i>
+              </div>
+              <h3 class="fw-bold mb-1">${user.firstName} ${user.lastName || ''}</h3>
+              <p class="text-muted-space small mb-3">${user.email}</p>
+              <span class="badge ${isAdmin ? 'text-bg-info' : 'text-bg-secondary'} mb-3">
+                <i class="fa-solid ${isAdmin ? 'fa-user-shield' : 'fa-user'} me-1"></i>${isAdmin ? 'Admin' : 'User'}
+              </span>
+              <div class="mt-3 text-start">
+                <div class="mb-2">
+                  <i class="fa-solid fa-calendar text-info me-2"></i>
+                  <span class="text-muted-space">Member since:</span>
+                  <strong>${memberSince}</strong>
+                </div>
+                <div class="mb-2">
+                  <i class="fa-solid fa-envelope text-info me-2"></i>
+                  <span class="text-muted-space">Email:</span>
+                  <strong>${user.email}</strong>
+                </div>
+                <div>
+                  <i class="fa-solid fa-shield-halved text-info me-2"></i>
+                  <span class="text-muted-space">Role:</span>
+                  <strong>${isAdmin ? 'Administrator' : 'Standard User'}</strong>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="col-lg-8">
+            <div class="row g-4">
+              <div class="col-md-6">
+                <div class="space-card p-4 h-100">
+                  <h5 class="fw-bold mb-3">
+                    <i class="fa-solid fa-chart-simple text-info me-2"></i>Account Stats
+                  </h5>
+                  <div class="d-flex justify-content-between mb-2">
+                    <span class="text-muted-space">Favorites</span>
+                    <strong>${user.favoritesCount || 0}</strong>
+                  </div>
+                  <div class="d-flex justify-content-between mb-2">
+                    <span class="text-muted-space">Account Type</span>
+                    <strong>${isAdmin ? 'Admin' : 'User'}</strong>
+                  </div>
+                  <div class="d-flex justify-content-between">
+                    <span class="text-muted-space">Status</span>
+                    <span class="badge text-bg-success">Active</span>
+                  </div>
+                </div>
+              </div>
+              <div class="col-md-6">
+                <div class="space-card p-4 h-100">
+                  <h5 class="fw-bold mb-3">
+                    <i class="fa-solid fa-bolt text-info me-2"></i>Quick Actions
+                  </h5>
+                  <div class="d-grid gap-2">
+                    <a href="favorites.html" class="btn btn-outline-space btn-sm text-start">
+                      <i class="fa-solid fa-heart me-2"></i>View My Favorites
+                    </a>
+                    <a href="index.html" class="btn btn-outline-space btn-sm text-start">
+                      <i class="fa-solid fa-house me-2"></i>Go to Home
+                    </a>
+                    ${isAdmin ? `
+                    <a href="admin.html" class="btn btn-outline-space btn-sm text-start">
+                      <i class="fa-solid fa-user-shield me-2"></i>Admin Panel
+                    </a>
+                    ` : ''}
+                  </div>
+                </div>
+              </div>
+              <div class="col-12">
+                <div class="space-card p-4">
+                  <h5 class="fw-bold mb-3">
+                    <i class="fa-solid fa-meteor text-info me-2"></i>About Astro Hub
+                  </h5>
+                  <p class="text-muted-space mb-0">
+                    Welcome to Astro Hub, your gateway to exploring the wonders of the universe!
+                    Discover fascinating planets, stars, and space missions. Track your favorites,
+                    test your knowledge with our quiz, and stay updated with NASA's Astronomy
+                    Picture of the Day. Happy exploring, ${user.firstName}!
+                  </p>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      `;
+    })
+    .catch(err => {
+      console.error('Error loading profile:', err);
+      container.innerHTML = `
+        <div class="text-center py-5">
+          <div class="space-card p-5 max-width-500 mx-auto">
+            <i class="fa-solid fa-triangle-exclamation text-warning mb-3" style="font-size: 3rem;"></i>
+            <h3 class="fw-bold mb-3">Error Loading Profile</h3>
+            <p class="text-muted-space mb-4">Unable to load your profile data. Please try again later.</p>
+            <button onclick="location.reload()" class="btn btn-space">
+              <i class="fa-solid fa-rotate-right me-2"></i>Retry
+            </button>
+          </div>
+        </div>
+      `;
+    });
+}
+
+async function renderAdminPanel() {
+  const panel = document.getElementById("adminPanel");
+  if (!panel) return;
+
+  const authNotice = document.getElementById("adminAuthNotice");
+  const statsGrid = document.getElementById("adminStatsGrid");
+  const usersBody = document.getElementById("adminUsersBody");
+  const leaderboardBody = document.getElementById("adminLeaderboardBody");
+  const recentUsersBody = document.getElementById("adminRecentUsersBody");
+
+  if (!isLoggedIn()) {
+    panel.classList.add("d-none");
+    authNotice.classList.remove("d-none");
+    authNotice.innerHTML = `Please <a href="login.html" class="text-info text-decoration-none">login</a> with an admin account to open the admin panel.`;
+    return;
+  }
+
+  try {
+    const res = await fetch(API_BASE + "/api/admin/overview", { headers: authHeaders() });
+    const data = await res.json();
+
+    if (!res.ok) {
+      panel.classList.add("d-none");
+      authNotice.classList.remove("d-none");
+      authNotice.textContent = data.error || "Admin access required.";
+      return;
+    }
+
+    authNotice.classList.add("d-none");
+    panel.classList.remove("d-none");
+
+    const stats = data.stats || {};
+    statsGrid.innerHTML = [
+      ["Users", stats.users || 0, "fa-users"],
+      ["Favorites", stats.favorites || 0, "fa-heart"],
+      ["Quiz Scores", stats.leaderboardEntries || 0, "fa-trophy"],
+      ["Admins", stats.admins || 0, "fa-user-shield"],
+    ].map(([label, value, icon]) => `
+      <div class="col-md-6 col-xl-3">
+        <div class="space-card admin-stat-card p-4">
+          <div class="d-flex align-items-center justify-content-between gap-3">
+            <div>
+              <p class="text-muted-space small mb-1">${label}</p>
+              <h3 class="fw-bold mb-0">${value}</h3>
+            </div>
+            <div class="icon-circle"><i class="fa-solid ${icon}"></i></div>
+          </div>
+        </div>
+      </div>
+    `).join("");
+
+    renderAdminRows(usersBody, (data.users || []).map((user) => `
+      <tr>
+        <td>${user.firstName || "-"} ${user.lastName || ""}</td>
+        <td>${user.email || "-"}</td>
+        <td><span class="badge rounded-pill ${user.isAdmin ? "text-bg-info" : "text-bg-secondary"}">${user.isAdmin ? "Admin" : "User"}</span></td>
+        <td>${user.favoritesCount || 0}</td>
+        <td>${formatDateTime(user.createdAt)}</td>
+      </tr>
+    `), `<tr><td colspan="5" class="text-center text-muted-space py-4">No users yet.</td></tr>`);
+
+    renderAdminRows(recentUsersBody, (data.recentUsers || []).map((user) => `
+      <tr>
+        <td>${user.firstName || "-"}</td>
+        <td>${user.email || "-"}</td>
+        <td>${formatDateTime(user.createdAt)}</td>
+      </tr>
+    `), `<tr><td colspan="3" class="text-center text-muted-space py-4">No recent users.</td></tr>`);
+
+    renderAdminRows(leaderboardBody, (data.leaderboard || []).map((item, index) => `
+      <tr>
+        <td>#${index + 1}</td>
+        <td>${item.callsign || "PILOT-AH"}</td>
+        <td>${item.score || 0}</td>
+        <td>${item.topic || "All"}</td>
+        <td>${item.submittedBy || "Guest"}</td>
+        <td>${formatDateTime(item.submittedAt)}</td>
+      </tr>
+    `), `<tr><td colspan="6" class="text-center text-muted-space py-4">No leaderboard scores yet.</td></tr>`);
+  } catch (err) {
+    panel.classList.add("d-none");
+    authNotice.classList.remove("d-none");
+    authNotice.textContent = "Could not load admin data. Make sure the server is running.";
+  }
+}
+/* --------------------------------------------------------------------------
+   12. SCROLL REVEAL ANIMATION
    Uses IntersectionObserver to fade elements in as they scroll into view.
    -------------------------------------------------------------------------- */
 function initReveal() {
@@ -1648,11 +2420,20 @@ function initReveal() {
 }
 
 /* --------------------------------------------------------------------------
-   12. INITIALISE EVERYTHING WHEN THE PAGE LOADS
+   13. INITIALISE EVERYTHING WHEN THE PAGE LOADS
    -------------------------------------------------------------------------- */
-document.addEventListener("DOMContentLoaded", function () {
+document.addEventListener("DOMContentLoaded", async function () {
   initLayout();
   updateFavCount();
+
+  // Sync favorites from server (non-blocking — runs in background)
+  syncFavoritesFromServer().then(() => {
+    // Re-render favorites page after sync if we're on it
+    if (document.getElementById('favoritesGrid')) {
+      renderFavoritesPage();
+    }
+  });
+
   renderDailyFact();
   renderNasaImageOfTheDay();
   renderPlanets();
@@ -1664,5 +2445,7 @@ document.addEventListener("DOMContentLoaded", function () {
   renderFavoritesPage();
   initQuiz();
   initLogin();
+  renderProfile();
+  renderAdminPanel();
   initReveal();
 });
