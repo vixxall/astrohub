@@ -39,12 +39,100 @@ function authHeaders() {
 function setSession(token, user) {
   localStorage.setItem('astrohub_token', token);
   localStorage.setItem('astrohub_user', JSON.stringify(user));
+  sessionStorage.setItem(AUTH_TAB_KEY, 'active');
+  localStorage.removeItem(AUTH_CLOSE_KEY);
 }
 
 /** Clear session on logout */
 function clearSession() {
   localStorage.removeItem('astrohub_token');
   localStorage.removeItem('astrohub_user');
+}
+
+const AUTH_TAB_KEY = 'astrohub_auth_tab';
+const AUTH_CLOSE_KEY = 'astrohub_auth_close_at';
+const AUTH_CLOSE_TIMEOUT = 5 * 60 * 1000;
+let authLogoutInProgress = false;
+let authCloseTimer = null;
+
+/** Keep auth scoped to this browser tab while preserving refreshes/routes. */
+function logoutAndRedirect(reason = 'session-ended') {
+  if (authLogoutInProgress) return;
+  authLogoutInProgress = true;
+  clearSession();
+  sessionStorage.removeItem(AUTH_TAB_KEY);
+  localStorage.removeItem(AUTH_CLOSE_KEY);
+
+  if (window.supabase?.auth?.signOut) {
+    window.supabase.auth.signOut({ scope: 'local' }).catch(() => {});
+  }
+
+  if (reason !== 'manual' && !/login\.html$/i.test(window.location.pathname)) {
+    window.location.replace('login.html');
+  }
+}
+
+function initializeAuthLifecycle() {
+  const token = getToken();
+  const tabMarker = sessionStorage.getItem(AUTH_TAB_KEY);
+  const closeAt = Number(localStorage.getItem(AUTH_CLOSE_KEY) || 0);
+
+  if (token && !tabMarker) {
+    // A new tab or reopened browser must not inherit the old localStorage auth.
+    clearSession();
+    localStorage.removeItem(AUTH_CLOSE_KEY);
+  } else if (token && closeAt && Date.now() - closeAt >= AUTH_CLOSE_TIMEOUT) {
+    logoutAndRedirect();
+    return false;
+  } else if (token) {
+    sessionStorage.setItem(AUTH_TAB_KEY, 'active');
+    localStorage.removeItem(AUTH_CLOSE_KEY);
+  }
+
+  const recordPageExit = () => {
+    if (!getToken() || authLogoutInProgress) return;
+    // pagehide also fires for refresh/navigation; sessionStorage lets the next
+    // page load distinguish those from a newly opened browser session.
+    localStorage.setItem(AUTH_CLOSE_KEY, String(Date.now()));
+  };
+
+  const scheduleCloseLogout = (exitAt) => {
+    if (authCloseTimer) clearTimeout(authCloseTimer);
+    const remaining = AUTH_CLOSE_TIMEOUT - (Date.now() - exitAt);
+    if (remaining <= 0) {
+      logoutAndRedirect();
+      return;
+    }
+    authCloseTimer = setTimeout(() => logoutAndRedirect(), remaining);
+  };
+
+  window.addEventListener('pagehide', recordPageExit, { capture: true });
+  window.addEventListener('beforeunload', recordPageExit, { capture: true });
+  window.addEventListener('storage', (event) => {
+    if (event.key === AUTH_CLOSE_KEY && event.newValue) {
+      scheduleCloseLogout(Number(event.newValue));
+    } else if (event.key === AUTH_CLOSE_KEY && !event.newValue && authCloseTimer) {
+      clearTimeout(authCloseTimer);
+      authCloseTimer = null;
+    }
+  });
+  window.addEventListener('pageshow', () => {
+    const exitAt = Number(localStorage.getItem(AUTH_CLOSE_KEY) || 0);
+    if (getToken() && exitAt && Date.now() - exitAt >= AUTH_CLOSE_TIMEOUT) {
+      logoutAndRedirect();
+    }
+  });
+  return true;
+}
+
+function enforceProtectedRoute() {
+  const protectedPage = ['favorites.html', 'profile.html', 'admin.html']
+    .includes((window.ACTIVE_PAGE || '').toLowerCase());
+  if (protectedPage && !isLoggedIn()) {
+    window.location.replace('login.html');
+    return false;
+  }
+  return true;
 }
 
 /* --------------------------------------------------------------------------
@@ -325,7 +413,7 @@ function initLayout() {
   const logoutBtn = document.getElementById('navLogoutBtn');
   if (logoutBtn) {
     logoutBtn.addEventListener('click', () => {
-      clearSession();
+      logoutAndRedirect('manual');
       window.location.href = 'index.html';
     });
   }
@@ -2423,6 +2511,8 @@ function initReveal() {
    13. INITIALISE EVERYTHING WHEN THE PAGE LOADS
    -------------------------------------------------------------------------- */
 document.addEventListener("DOMContentLoaded", async function () {
+  if (!initializeAuthLifecycle() || !enforceProtectedRoute()) return;
+
   initLayout();
   updateFavCount();
 
